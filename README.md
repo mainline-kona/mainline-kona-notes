@@ -5,3 +5,4 @@ Technical bring-up notes, architecture documentation, and debugging post-mortems
 ## Documents
 
 - [CAMERA_BRINGUP.md](CAMERA_BRINGUP.md) — Stock Qualcomm CamX / CHI + Titan 480 ISP camera stack bring-up on mainline 6.18 with Mesa Turnip, QTI `sm8850` Gralloc / IMapper 5, OnSemi `LC898124EP3` OIS, and `v4l2_codec2` (`qcom-venus`) video recording.
+- [STOCK_VS_OPEN_SOURCE.md](STOCK_VS_OPEN_SOURCE.md) — Evaluation of which remaining OnePlus 8T (`kebab`) subsystems gain real benefits from stock components vs which are better kept open source on mainline 6.18.
