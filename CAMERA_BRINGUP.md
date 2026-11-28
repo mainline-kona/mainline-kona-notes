@@ -124,20 +124,29 @@ Stock `camera.qcom.so` expects Qualcomm `private_handle_t` and `libqdMetaData.so
    - *Cause*: After `V4L2Encoder::configureOutputFormat()` negotiated a 2 MB `CAPTURE` buffer (`inst->output_buf_size = 2097152`), `configureInputFormat()` called `G_FMT(CAPTURE)`. Mainline `venus` `venc_g_fmt()` recomputes minimum `framesz` (`1382400` for 720p), shrinking `mOutputBufferSize`, while `venc_queue_setup()` (`REQBUFS`) kept `max(framesz, output_buf_size) = 2097152`. `vb2_dc_attach_dmabuf()` then rejected the smaller 1.3 MB DMA-BUF with `-EFAULT`.
    - *Fix*: Prevented `V4L2Encoder::configureInputFormat()` from shrinking `mOutputBufferSize` and sized `enqueueOutputBuffer()` allocations to `std::max(mOutputBufferSize, buffer->getPlaneSize(0))`.
 
+5. **ICP A5 Firmware Data Abort (`FSR=0x5 FAR=0xff8xxxxx`) → Camera Provider Watchdog `SIGABRT`**
+   - *Cause*: In DT, `msm_cam_smmu_icp` defines an IO window `[0x10c00000..0xfef00000)` split by a discard hole `[0xdff00000..0xe0200000)`, and `ife`/`jpeg`/`cpas-cdm0` end at `0xe0000000`. Mainline Linux 6.18 `dma-iommu` ignores downstream `qcom,iommu-dma-addr-pool` / discard-region hooks and allocates IOVAs top-down from `0xffffffff`, handing out `0xff8xxxxx` addresses above the ICP A5 internal MMU ceiling `0xfef00000`. Whenever ICP A5 dereferenced one of those buffers (commonly during lens/mode switching), the A5 took an ARMv7 Section Translation Fault (`FSR=0x5`), tripping its watchdog and hanging `cam_icp_process_stream_settings` (`-110`) until CamX aborted `vendor.camera-provider-2-4`.
+   - *Fix*: In `cam_smmu_setup_cb()` (`cam_smmu_api.c`), capped `dev->bus_dma_limit` (which mainline `iommu_dma_alloc_iova()` honors via `min_not_zero(dma_limit, dev->bus_dma_limit)`) to `cb->discard_iova_start - 1` (`0xdfefffff` for `icp`, keeping all allocations inside the 3.24 GB hole-free `IO1` region) or `io_start + io_len - 1` (`0xdfffffff` for `ife`/`jpeg`/`cpas-cdm0`).
+
 ---
 
 ## 6. Verification Status & Next Steps
 
 ### Verified Working
 - All 5 physical sensors probed and enumerated; zero kernel panics across repeated open/close, capture, and lens switches.
-- Rear Wide (IMX586 12 MP + `LC898124EP3` OIS FW + flash on/off): crisp, color-accurate output.
-- Rear Ultrawide (IMX481 16 MP), Macro (GC5035 5 MP), Front (IMX471): exposed in Aperture and capturing.
+- **All 5 lenses producing crisp, glitch-free photos** after the `cam_mem_mgr_cache_ops()` fix:
+  - Rear Wide (`IMX586` 12 MP + `LC898124EP3` OIS + flash on/off)
+  - Rear Ultrawide (`IMX481` 16 MP)
+  - Rear Macro (`GC5035` 5 MP)
+  - Rear Mono (`GC02M1B` 2 MP — true crisp monochrome)
+  - Front (`IMX471`)
 - QS Flashlight and Aperture flash photo both working natively.
+- Hardware H.264 video encoder (`c2.v4l2.avc.encoder` on `qcom-venus`) verified via `screenrecord` producing valid H.264 `.mp4`.
 - All 5 camera GDSCs (`titan_top`, `ife_0`, `ife_1`, `bps`, `ipe_0`) collapse cleanly to `disabled / users=0` when idle.
 - 120 Hz UI smoothness verified at `0.51%` jank (`6 ms` median) with Turnip RGB UBWC.
 
 ### Next / Pending
-- Re-verify all 5 lenses (including Front, Ultrawide, Macro, Mono) and 1080p/4K H.264 video recording after flashing the `cam_mem_mgr_cache_ops` + `V4L2Encoder` fixes.
+- Re-test Aperture rapid multi-lens switching and live camera video recording after flashing the `cam_smmu_api.c` `bus_dma_limit` fix.
 - SELinux policy audit for Enforcing mode (`/mnt/vendor/persist/camera` `vendor_persist_camera_file` and `mediacodec` `/sys/devices/soc0/soc_id`).
 - Post-camera UI smoothness polish (GPU devfreq `polling_interval`, `powerhint.json` audit).
 - Optional future exploration: mainline `qcom-venus` HEVC encode / 4K60, or out-of-tree `msm_vidc` + QTI Codec2 for NV12 UBWC zero-copy, 240 fps slow-mo, 10-bit HDR10, and Widevine L1.
